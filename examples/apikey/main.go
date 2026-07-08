@@ -22,6 +22,10 @@ func main() {
 		panic(err)
 	}
 
+	fmt.Println("Generated API key:")
+	fmt.Println(generated.Key)
+	fmt.Println()
+
 	authenticated, err := apikey.Authenticate(ctx, store, generated.Key, pepper, time.Now())
 	if err != nil {
 		panic(err)
