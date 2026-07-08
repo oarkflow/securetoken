@@ -35,21 +35,6 @@ const (
 	DefaultMaxTokenSize = 8192
 )
 
-func headerFor(p Purpose) string {
-	switch p {
-	case PurposePublic:
-		return PublicHeader
-	case PurposeLocal:
-		return LocalHeader
-	case PurposeAuth:
-		return AuthHeader
-	case PurposeSeal:
-		return SealHeader
-	default:
-		return ""
-	}
-}
-
 func ParsePurpose(token string) Purpose {
 	switch {
 	case strings.HasPrefix(token, PublicHeader):

@@ -55,14 +55,6 @@ func EncryptJSON(key []byte, payload any, opts TokenOptions) (string, error) {
 	}
 }
 
-func encryptJSONPayload(key, payloadBytes []byte, opts TokenOptions) (string, error) {
-	codec, err := cachedLocalCodec(key)
-	if err != nil {
-		return "", err
-	}
-	return codec.encryptJSONPayload(payloadBytes, opts)
-}
-
 // EncryptJSONAppendScratch appends an encrypted local token to dst. It avoids
 // the returned-string allocation. For repeated encryption with the same key,
 // prefer LocalCodec.EncryptClaimsAppendScratch or LocalCodec.EncryptBytesAppendScratch.

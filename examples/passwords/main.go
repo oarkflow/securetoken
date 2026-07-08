@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/oarkflow/securetoken/password"
+	"github.com/oarkflow/securetoken/pkg/password"
 )
 
 func main() {
@@ -17,6 +17,7 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
+	fmt.Println(hash)
 	if err := password.VerifyWithPolicy(hash, []byte("correct horse battery staple"), policy); err != nil {
 		panic(err)
 	}

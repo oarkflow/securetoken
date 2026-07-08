@@ -42,15 +42,6 @@ func AuthSignJSON(key []byte, payload any, opts TokenOptions) (string, error) {
 	}
 }
 
-func authSignJSONSlow(key []byte, payload any, opts TokenOptions) (string, error) {
-	var payloadBuf [1024]byte
-	payloadBytes, err := marshalPayloadAppend(payloadBuf[:0], payload)
-	if err != nil {
-		return "", err
-	}
-	return authSignJSONPayload(key, payloadBytes, opts)
-}
-
 func authSignJSONPayload(key, payloadBytes []byte, opts TokenOptions) (string, error) {
 	encodedPayloadLen := rawURLEncoding.EncodedLen(len(payloadBytes))
 	tokenLen := len(AuthHeader) + encodedPayloadLen + 1 + rawURLEncoding.EncodedLen(sha256.Size)

@@ -6,7 +6,7 @@ import (
 	"time"
 
 	securetoken "github.com/oarkflow/securetoken"
-	"github.com/oarkflow/securetoken/middleware"
+	"github.com/oarkflow/securetoken/pkg/middleware"
 )
 
 func main() {

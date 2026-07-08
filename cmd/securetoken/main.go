@@ -12,8 +12,8 @@ import (
 	"time"
 
 	securetoken "github.com/oarkflow/securetoken"
-	"github.com/oarkflow/securetoken/apikey"
-	"github.com/oarkflow/securetoken/password"
+	"github.com/oarkflow/securetoken/pkg/apikey"
+	"github.com/oarkflow/securetoken/pkg/password"
 )
 
 func main() {
@@ -90,9 +90,10 @@ func genSymmetric(args []string) error {
 	purpose := fs.String("purpose", "local", "local|auth|seal")
 	fs.Parse(args)
 	p := securetoken.PurposeLocal
-	if *purpose == "auth" {
+	switch *purpose {
+	case "auth":
 		p = securetoken.PurposeAuth
-	} else if *purpose == "seal" {
+	case "seal":
 		p = securetoken.PurposeSeal
 	}
 	k, err := securetoken.GenerateSymmetricKey(*id, p, 32)

@@ -84,37 +84,13 @@ func hmacSHA256PAE4(scratch []byte, key []byte, a, b, c, d []byte) [32]byte {
 	}
 	var ipad [64]byte
 	var opad [64]byte
-	for i := 0; i < 64; i++ {
+	for i := range 64 {
 		ipad[i] = k0[i] ^ 0x36
 		opad[i] = k0[i] ^ 0x5c
 	}
 	scratch = scratch[:0]
 	scratch = append(scratch, ipad[:]...)
 	scratch = appendPAE4(scratch, a, b, c, d)
-	inner := sha256.Sum256(scratch)
-	var outer [96]byte
-	copy(outer[:64], opad[:])
-	copy(outer[64:], inner[:])
-	return sha256.Sum256(outer[:])
-}
-
-func hmacSHA256PAE(scratch []byte, key []byte, pieces ...[]byte) [32]byte {
-	var k0 [64]byte
-	if len(key) > 64 {
-		s := sha256.Sum256(key)
-		copy(k0[:], s[:])
-	} else {
-		copy(k0[:], key)
-	}
-	var ipad [64]byte
-	var opad [64]byte
-	for i := 0; i < 64; i++ {
-		ipad[i] = k0[i] ^ 0x36
-		opad[i] = k0[i] ^ 0x5c
-	}
-	scratch = scratch[:0]
-	scratch = append(scratch, ipad[:]...)
-	scratch = appendPAE(scratch, pieces...)
 	inner := sha256.Sum256(scratch)
 	var outer [96]byte
 	copy(outer[:64], opad[:])
