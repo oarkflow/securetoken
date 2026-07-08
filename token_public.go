@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
+	"reflect"
 )
 
 type TokenOptions struct {
@@ -12,22 +14,86 @@ type TokenOptions struct {
 }
 
 func SignJSON(privateKey ed25519.PrivateKey, payload any, opts TokenOptions) (string, error) {
-	var payloadBuf [1024]byte
-	payloadBytes, err := marshalPayloadAppend(payloadBuf[:0], payload)
-	if err != nil {
-		return "", err
+	switch v := payload.(type) {
+	case Claims:
+		var payloadBuf [1024]byte
+		return signJSONPayload(privateKey, AppendClaimsJSON(payloadBuf[:0], &v), opts)
+	case *Claims:
+		if v == nil {
+			return signJSONPayload(privateKey, []byte("null"), opts)
+		}
+		var payloadBuf [1024]byte
+		return signJSONPayload(privateKey, AppendClaimsJSON(payloadBuf[:0], v), opts)
+	case CompactClaims:
+		var payloadBuf [512]byte
+		return signJSONPayload(privateKey, AppendCompactClaimsJSON(payloadBuf[:0], &v), opts)
+	case *CompactClaims:
+		if v == nil {
+			return signJSONPayload(privateKey, []byte("null"), opts)
+		}
+		var payloadBuf [512]byte
+		return signJSONPayload(privateKey, AppendCompactClaimsJSON(payloadBuf[:0], v), opts)
+	case []byte:
+		return signJSONPayload(privateKey, v, opts)
+	case json.RawMessage:
+		return signJSONPayload(privateKey, v, opts)
+	default:
+		var payloadBuf [1024]byte
+		payloadBytes, err := appendReflectJSON(payloadBuf[:0], reflect.ValueOf(payload))
+		if err != nil {
+			return "", err
+		}
+		return signJSONPayload(privateKey, payloadBytes, opts)
 	}
+}
+
+func signJSONPayload(privateKey ed25519.PrivateKey, payloadBytes []byte, opts TokenOptions) (string, error) {
 	tokenLen := len(PublicHeader) + rawURLEncoding.EncodedLen(len(payloadBytes)) + 1 + rawURLEncoding.EncodedLen(ed25519.SignatureSize)
 	if len(opts.Footer) > 0 {
 		tokenLen += 1 + rawURLEncoding.EncodedLen(len(opts.Footer))
 	}
 	out := make([]byte, 0, tokenLen)
 	var scratchBuf [4096]byte
-	out, err = SignBytesAppendScratch(out, scratchBuf[:0], privateKey, payloadBytes, opts)
+	out, err := SignBytesAppendScratch(out, scratchBuf[:0], privateKey, payloadBytes, opts)
 	if err != nil {
 		return "", err
 	}
 	return bytesToString(out), nil
+}
+
+// SignJSONAppendScratch appends a public signed token to dst. It avoids the
+// returned-string allocation and is the preferred high-throughput public API.
+func SignJSONAppendScratch(dst, payloadScratch, signScratch []byte, privateKey ed25519.PrivateKey, payload any, opts TokenOptions) ([]byte, error) {
+	payloadScratch = payloadScratch[:0]
+	switch v := payload.(type) {
+	case Claims:
+		payloadScratch = AppendClaimsJSON(payloadScratch, &v)
+	case *Claims:
+		if v == nil {
+			payloadScratch = append(payloadScratch, "null"...)
+		} else {
+			payloadScratch = AppendClaimsJSON(payloadScratch, v)
+		}
+	case CompactClaims:
+		payloadScratch = AppendCompactClaimsJSON(payloadScratch, &v)
+	case *CompactClaims:
+		if v == nil {
+			payloadScratch = append(payloadScratch, "null"...)
+		} else {
+			payloadScratch = AppendCompactClaimsJSON(payloadScratch, v)
+		}
+	case []byte:
+		payloadScratch = append(payloadScratch, v...)
+	case json.RawMessage:
+		payloadScratch = append(payloadScratch, v...)
+	default:
+		var err error
+		payloadScratch, err = appendReflectJSON(payloadScratch, reflect.ValueOf(payload))
+		if err != nil {
+			return dst, err
+		}
+	}
+	return SignBytesAppendScratch(dst, signScratch, privateKey, payloadScratch, opts)
 }
 
 func SignBytesAppend(dst []byte, privateKey ed25519.PrivateKey, payload []byte, opts TokenOptions) ([]byte, error) {

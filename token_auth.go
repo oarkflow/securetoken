@@ -58,8 +58,12 @@ func authSignJSONPayload(key, payloadBytes []byte, opts TokenOptions) (string, e
 		tokenLen += 1 + rawURLEncoding.EncodedLen(len(opts.Footer))
 	}
 	out := make([]byte, 0, tokenLen)
+	codec, err := cachedAuthCodec(key)
+	if err != nil {
+		return "", err
+	}
 	var scratchBuf [512]byte
-	out, err := AuthSignBytesAppendScratch(out, scratchBuf[:0], key, payloadBytes, opts)
+	out, err = codec.SignBytesAppendScratch(out, scratchBuf[:0], payloadBytes, opts)
 	if err != nil {
 		return "", err
 	}
@@ -77,14 +81,58 @@ func AuthSignAppenderJSON(key []byte, payload JSONAppender, opts TokenOptions) (
 	return authSignJSONPayload(key, payload.AppendJSON(payloadBuf[:0]), opts)
 }
 
+// AuthSignJSONAppendScratch appends an s1.auth token for any JSON payload to dst.
+// It avoids the returned-string allocation. Provide payloadScratch and macScratch
+// with enough capacity for the encoded payload and MAC PAE workspace.
+func AuthSignJSONAppendScratch(dst, payloadScratch, macScratch []byte, key []byte, payload any, opts TokenOptions) ([]byte, error) {
+	payloadScratch = payloadScratch[:0]
+	switch v := payload.(type) {
+	case Claims:
+		payloadScratch = AppendClaimsJSON(payloadScratch, &v)
+	case *Claims:
+		if v == nil {
+			payloadScratch = append(payloadScratch, "null"...)
+		} else {
+			payloadScratch = AppendClaimsJSON(payloadScratch, v)
+		}
+	case CompactClaims:
+		payloadScratch = AppendCompactClaimsJSON(payloadScratch, &v)
+	case *CompactClaims:
+		if v == nil {
+			payloadScratch = append(payloadScratch, "null"...)
+		} else {
+			payloadScratch = AppendCompactClaimsJSON(payloadScratch, v)
+		}
+	case []byte:
+		payloadScratch = append(payloadScratch, v...)
+	case json.RawMessage:
+		payloadScratch = append(payloadScratch, v...)
+	default:
+		var err error
+		payloadScratch, err = appendReflectJSON(payloadScratch, reflect.ValueOf(payload))
+		if err != nil {
+			return dst, err
+		}
+	}
+	codec, err := cachedAuthCodec(key)
+	if err != nil {
+		return dst, err
+	}
+	return codec.SignBytesAppendScratch(dst, macScratch, payloadScratch, opts)
+}
+
 func AuthSignBytesAppend(dst []byte, key, payload []byte, opts TokenOptions) ([]byte, error) {
 	scratch := make([]byte, 0, rawURLEncoding.EncodedLen(len(payload))+256+len(opts.Footer)+len(opts.ImplicitAssertion))
 	return AuthSignBytesAppendScratch(dst, scratch, key, payload, opts)
 }
 
 func AuthVerifyJSON(ctx context.Context, token string, key []byte, out any, policy ValidationPolicy) error {
+	codec, err := cachedAuthCodec(key)
+	if err != nil {
+		return err
+	}
 	scratch := make([]byte, 0, len(token)+128+len(policy.ImplicitAssertion)+len(policy.ExpectedFooter))
-	payload, footer, err := AuthVerifyBytesScratch(stringToBytes(token), key, scratch, policy)
+	payload, footer, err := codec.VerifyBytesScratch(stringToBytes(token), scratch, policy)
 	if err != nil {
 		return err
 	}

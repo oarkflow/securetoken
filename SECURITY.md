@@ -22,3 +22,17 @@
 ## Compliance note
 
 The package is designed to align with OWASP/NIST guidance, but formal compliance is deployment-specific. FIPS 140 requires a validated cryptographic module/runtime. SOC 2, ISO 27001, PCI DSS, and HIPAA require organizational controls and audit evidence beyond this source package.
+
+## 2026-07-08 convenience API performance hardening
+
+
+The raw-key convenience APIs use a bounded 64-slot process-local codec cache by default. The cache stores normalized HMAC key material and AES-GCM state to avoid repeated key-schedule allocations. This is a performance/security tradeoff common in long-running services.
+
+Security controls:
+
+- call `ClearCryptoCaches()` after key rotation, compromise, tenant unload, or shutdown-sensitive workflows;
+- call `SetConvenienceCodecCacheEnabled(false)` to disable convenience caching entirely;
+- prefer explicit `AuthCodec` and `LocalCodec` instances when the application already has key lifecycle ownership;
+- continue using typed key APIs and key-ring rotation for enterprise deployments.
+
+The cache is bounded and does not change token semantics, validation, revocation, or blacklist behavior.

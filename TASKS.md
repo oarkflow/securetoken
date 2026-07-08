@@ -41,3 +41,33 @@
 - Use TLS/mTLS for transport.
 - Run SAST, dependency scanning, fuzzing, race tests, and external cryptographic review before public security claims.
 - FIPS 140-3, SOC 2, ISO 27001, PCI DSS, HIPAA, and similar certifications require deployment/runtime/organizational audit evidence and cannot be delivered by a source package alone.
+
+## Latest optimization pass
+
+- Reduced `SignJSON`/public token signing allocations by keeping built-in `Claims` and `CompactClaims` on direct fast paths instead of routing through generic payload encoding.
+- Reduced `EncryptJSON` for built-in claims to the same allocation profile as `EncryptClaims` by using pooled payload/scratch buffers with inline claim encoding.
+- Added zero-allocation JSON append APIs:
+  - `AuthSignJSONAppendScratch`
+  - `SignJSONAppendScratch`
+  - `EncryptJSONAppendScratch`
+  - `(*LocalCodec).EncryptJSONAppendScratch`
+- Added benchmarks for the new JSON append APIs.
+- Confirmed raw `EncryptJSONAppendScratch` still allocates for AES-GCM key-schedule construction; `LocalCodec` is the zero-allocation repeated-key path.
+
+## 2026-07-08 convenience API performance hardening
+
+
+Done:
+
+- Added bounded auth/local codec cache for raw-key convenience APIs.
+- Added `ClearCryptoCaches()`.
+- Added `SetConvenienceCodecCacheEnabled(bool)` and `ConvenienceCodecCacheEnabled()`.
+- Reworked raw-key local encryption/decryption to reuse cached AES-GCM state.
+- Reworked local string-returning encryption paths to use pooled scratch buffers instead of escaping stack buffers.
+- Preserved zero-allocation `AppendScratch` APIs.
+
+Remaining optional optimization areas:
+
+- platform-specific assembly/base64 optimizations if required;
+- optional XChaCha20-Poly1305 backend benchmarking on ARM64;
+- optional no-output validation APIs that avoid retaining parsed claim strings.

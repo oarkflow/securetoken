@@ -3,8 +3,8 @@ package securetoken
 import (
 	"bytes"
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
+	"encoding/json"
+	"reflect"
 )
 
 const localNonceSize = 12
@@ -14,26 +14,93 @@ var localAADNoFooter = appendPAE(nil, []byte(LocalHeader), nil, nil)
 var sealAADNoFooter = appendPAE(nil, []byte(SealHeader), nil, nil)
 
 func EncryptJSON(key []byte, payload any, opts TokenOptions) (string, error) {
-	payloadPool := getPooledBuffer()
-	payloadBytes, err := marshalPayloadAppend((*payloadPool)[:0], payload)
+	codec, err := cachedLocalCodec(key)
 	if err != nil {
+		return "", err
+	}
+	switch v := payload.(type) {
+	case Claims:
+		return codec.encryptClaimsValue(&v, opts)
+	case *Claims:
+		return codec.encryptClaimsValue(v, opts)
+	case CompactClaims:
+		payloadPool := getPooledBuffer()
+		payloadBytes := AppendCompactClaimsJSON((*payloadPool)[:0], &v)
+		out, err := codec.encryptJSONPayload(payloadBytes, opts)
 		putPooledBuffer(payloadPool)
-		return "", err
+		return out, err
+	case *CompactClaims:
+		if v == nil {
+			return codec.encryptJSONPayload([]byte("null"), opts)
+		}
+		payloadPool := getPooledBuffer()
+		payloadBytes := AppendCompactClaimsJSON((*payloadPool)[:0], v)
+		out, err := codec.encryptJSONPayload(payloadBytes, opts)
+		putPooledBuffer(payloadPool)
+		return out, err
+	case []byte:
+		return codec.encryptJSONPayload(v, opts)
+	case json.RawMessage:
+		return codec.encryptJSONPayload(v, opts)
+	default:
+		payloadPool := getPooledBuffer()
+		payloadBytes, err := appendReflectJSON((*payloadPool)[:0], reflect.ValueOf(payload))
+		if err != nil {
+			putPooledBuffer(payloadPool)
+			return "", err
+		}
+		out, err := codec.encryptJSONPayload(payloadBytes, opts)
+		putPooledBuffer(payloadPool)
+		return out, err
 	}
-	bodyLen := localNonceSize + len(payloadBytes) + 16
-	tokenLen := len(LocalHeader) + rawURLEncoding.EncodedLen(bodyLen)
-	if len(opts.Footer) > 0 {
-		tokenLen += 1 + rawURLEncoding.EncodedLen(len(opts.Footer))
-	}
-	out := make([]byte, 0, tokenLen)
-	scratchPool := getPooledBuffer()
-	out, err = EncryptBytesAppendScratch(out, (*scratchPool)[:0], key, payloadBytes, opts)
-	putPooledBuffer(scratchPool)
-	putPooledBuffer(payloadPool)
+}
+
+func encryptJSONPayload(key, payloadBytes []byte, opts TokenOptions) (string, error) {
+	codec, err := cachedLocalCodec(key)
 	if err != nil {
 		return "", err
 	}
-	return bytesToString(out), nil
+	return codec.encryptJSONPayload(payloadBytes, opts)
+}
+
+// EncryptJSONAppendScratch appends an encrypted local token to dst. It avoids
+// the returned-string allocation. For repeated encryption with the same key,
+// prefer LocalCodec.EncryptClaimsAppendScratch or LocalCodec.EncryptBytesAppendScratch.
+func EncryptJSONAppendScratch(dst, payloadScratch, cryptoScratch []byte, key []byte, payload any, opts TokenOptions) ([]byte, error) {
+	payloadScratch = payloadScratch[:0]
+	switch v := payload.(type) {
+	case Claims:
+		payloadScratch = AppendClaimsJSON(payloadScratch, &v)
+	case *Claims:
+		if v == nil {
+			payloadScratch = append(payloadScratch, "null"...)
+		} else {
+			payloadScratch = AppendClaimsJSON(payloadScratch, v)
+		}
+	case CompactClaims:
+		payloadScratch = AppendCompactClaimsJSON(payloadScratch, &v)
+	case *CompactClaims:
+		if v == nil {
+			payloadScratch = append(payloadScratch, "null"...)
+		} else {
+			payloadScratch = AppendCompactClaimsJSON(payloadScratch, v)
+		}
+	case []byte:
+		payloadScratch = append(payloadScratch, v...)
+	case json.RawMessage:
+		payloadScratch = append(payloadScratch, v...)
+	default:
+		var err error
+		payloadScratch, err = appendReflectJSON(payloadScratch, reflect.ValueOf(payload))
+		if err != nil {
+			return dst, err
+		}
+	}
+	codec, err := cachedLocalCodec(key)
+	if err != nil {
+		return dst, err
+	}
+	return codec.EncryptBytesAppendScratch(dst, cryptoScratch, payloadScratch, opts)
 }
 
 func EncryptBytesAppend(dst []byte, key, payload []byte, opts TokenOptions) ([]byte, error) {
@@ -42,23 +109,20 @@ func EncryptBytesAppend(dst []byte, key, payload []byte, opts TokenOptions) ([]b
 }
 
 func EncryptBytesAppendScratch(dst, scratch []byte, key, payload []byte, opts TokenOptions) ([]byte, error) {
-	if len(key) != localKeySize {
-		return dst, ErrInvalidKey
-	}
-	block, err := aes.NewCipher(key)
+	codec, err := cachedLocalCodec(key)
 	if err != nil {
 		return dst, err
 	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return dst, err
-	}
-	return encryptAEADAppendScratch(aead, localHeaderBytes, localAADNoFooter, dst, scratch, payload, opts)
+	return codec.EncryptBytesAppendScratch(dst, scratch, payload, opts)
 }
 
 func DecryptJSON(ctx context.Context, token string, key []byte, out any, policy ValidationPolicy) error {
+	codec, err := cachedLocalCodec(key)
+	if err != nil {
+		return err
+	}
 	scratch := make([]byte, 0, len(token)+128+len(policy.ImplicitAssertion)+len(policy.ExpectedFooter))
-	payload, footer, err := DecryptBytesScratch(stringToBytes(token), key, scratch, policy)
+	payload, footer, err := codec.DecryptBytesScratch(stringToBytes(token), scratch, policy)
 	if err != nil {
 		return err
 	}
@@ -77,18 +141,11 @@ func DecryptBytes(token, key []byte, policy ValidationPolicy) ([]byte, []byte, e
 }
 
 func DecryptBytesScratch(token, key []byte, scratch []byte, policy ValidationPolicy) ([]byte, []byte, error) {
-	if len(key) != localKeySize {
-		return nil, nil, ErrInvalidKey
-	}
-	block, err := aes.NewCipher(key)
+	codec, err := cachedLocalCodec(key)
 	if err != nil {
 		return nil, nil, err
 	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, nil, err
-	}
-	return decryptAEADBytesScratch(aead, localHeaderBytes, localAADNoFooter, token, scratch, policy)
+	return codec.DecryptBytesScratch(token, scratch, policy)
 }
 
 func splitLocalOrSeal(token, header []byte) (body, footer []byte, ok bool) {
@@ -142,18 +199,11 @@ func SealBytesAppend(dst []byte, key, payload []byte, opts TokenOptions) ([]byte
 }
 
 func SealBytesAppendScratch(dst, scratch []byte, key, payload []byte, opts TokenOptions) ([]byte, error) {
-	if len(key) != localKeySize {
-		return dst, ErrInvalidKey
-	}
-	block, err := aes.NewCipher(key)
+	codec, err := cachedLocalCodec(key)
 	if err != nil {
 		return dst, err
 	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return dst, err
-	}
-	return encryptAEADAppendScratch(aead, sealHeaderBytes, sealAADNoFooter, dst, scratch, payload, opts)
+	return encryptAEADAppendScratch(codec.aead, sealHeaderBytes, sealAADNoFooter, dst, scratch, payload, opts)
 }
 
 func OpenSealBytes(token, key []byte, policy ValidationPolicy) ([]byte, []byte, error) {
@@ -162,16 +212,9 @@ func OpenSealBytes(token, key []byte, policy ValidationPolicy) ([]byte, []byte, 
 }
 
 func OpenSealBytesScratch(token, key []byte, scratch []byte, policy ValidationPolicy) ([]byte, []byte, error) {
-	if len(key) != localKeySize {
-		return nil, nil, ErrInvalidKey
-	}
-	block, err := aes.NewCipher(key)
+	codec, err := cachedLocalCodec(key)
 	if err != nil {
 		return nil, nil, err
 	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, nil, err
-	}
-	return decryptAEADBytesScratch(aead, sealHeaderBytes, sealAADNoFooter, token, scratch, policy)
+	return decryptAEADBytesScratch(codec.aead, sealHeaderBytes, sealAADNoFooter, token, scratch, policy)
 }

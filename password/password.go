@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/oarkflow/securetoken/internal/argon2"
+	"golang.org/x/crypto/argon2"
 )
 
 var (

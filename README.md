@@ -324,3 +324,58 @@ benchmarks/compare/     JWT/PASETO comparison module
 internal/argon2/         vendored Argon2 implementation
 internal/blake2b/        vendored BLAKE2b implementation
 ```
+
+## Performance API selection
+
+String-returning convenience APIs such as `AuthSignJSON`, `SignJSON`, and `EncryptJSON` must allocate at least once for the returned token string. Verification APIs that fill `Claims` from a token string also keep decoded payload memory alive so returned string fields remain valid after the call. For zero-allocation hot paths, use caller-owned `AppendScratch` APIs and consume parsed claims before reusing scratch.
+
+Recommended hot paths:
+
+```go
+// s1.auth, zero allocation when buffers are sized correctly.
+dst = dst[:0]
+tok, err := securetoken.AuthSignJSONAppendScratch(dst, payloadScratch, macScratch, key, claims, securetoken.TokenOptions{})
+
+// Reused HMAC codec for claims.
+auth, _ := securetoken.NewAuthCodec(key)
+dst = dst[:0]
+tok, err = auth.SignClaimsAppendScratch(dst, payloadScratch, macScratch, &claims, securetoken.TokenOptions{})
+
+// Reused AES-GCM codec for local encrypted tokens.
+local, _ := securetoken.NewLocalCodec(localKey)
+dst = dst[:0]
+tok, err = local.EncryptJSONAppendScratch(dst, payloadScratch, cryptoScratch, claims, securetoken.TokenOptions{})
+```
+
+For local encrypted tokens, the raw-key convenience APIs intentionally rebuild AES-GCM state on every call. Use `LocalCodec` per key version in servers and load-test clients; it removes repeated AES key-schedule allocations while preserving per-key usage limits.
+
+## 2026-07-08 convenience API performance hardening
+
+
+Raw-key convenience APIs now use a small bounded in-process codec cache so repeated use of the same symmetric key does not rebuild HMAC pads or AES-GCM state every operation. This reduces convenience API allocations while preserving the explicit zero-allocation `AppendScratch` and reusable `AuthCodec` / `LocalCodec` APIs.
+
+Use this when you want maximum performance with convenience functions:
+
+```go
+key := make([]byte, 32)
+token, err := securetoken.EncryptJSON(key, claims, securetoken.TokenOptions{})
+```
+
+Use reusable codecs when you want explicit lifecycle control:
+
+```go
+codec, _ := securetoken.NewLocalCodec(key)
+dst := make([]byte, 0, 768)
+payloadScratch := make([]byte, 0, 512)
+cryptoScratch := make([]byte, 0, 512)
+dst, err := codec.EncryptClaimsAppendScratch(dst, payloadScratch, cryptoScratch, claims, securetoken.TokenOptions{})
+```
+
+If your deployment policy prohibits process-level retention of symmetric key material in convenience caches, disable it:
+
+```go
+securetoken.SetConvenienceCodecCacheEnabled(false)
+securetoken.ClearCryptoCaches()
+```
+
+With the cache enabled, raw-key local convenience APIs avoid rebuilding AES-GCM state on every call. The string-returning APIs still allocate once for the returned token string. Verify/decrypt convenience APIs still allocate once when parsing `Claims`, because returned string fields must remain valid after the function returns. The `Scratch` APIs remain the zero-allocation hot path.

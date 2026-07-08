@@ -6,6 +6,8 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"encoding/json"
+	"reflect"
 	"sync/atomic"
 )
 
@@ -48,6 +50,36 @@ func NewLocalCodecWithLimits(key []byte, limits LocalCodecLimits) (*LocalCodec, 
 	return &LocalCodec{aead: aead, maxEncryptions: max}, nil
 }
 
+func (c *LocalCodec) encryptClaimsValue(claims *Claims, opts TokenOptions) (string, error) {
+	if claims == nil {
+		return c.encryptJSONPayload([]byte("null"), opts)
+	}
+	payloadPool := getPooledBuffer()
+	payloadBytes := AppendClaimsJSON((*payloadPool)[:0], claims)
+	out, err := c.encryptJSONPayload(payloadBytes, opts)
+	putPooledBuffer(payloadPool)
+	return out, err
+}
+
+func (c *LocalCodec) encryptJSONPayload(payloadBytes []byte, opts TokenOptions) (string, error) {
+	if c == nil || c.aead == nil {
+		return "", ErrInvalidKey
+	}
+	bodyLen := c.aead.NonceSize() + len(payloadBytes) + c.aead.Overhead()
+	tokenLen := len(LocalHeader) + rawURLEncoding.EncodedLen(bodyLen)
+	if len(opts.Footer) > 0 {
+		tokenLen += 1 + rawURLEncoding.EncodedLen(len(opts.Footer))
+	}
+	out := make([]byte, 0, tokenLen)
+	scratchPool := getPooledBuffer()
+	out, err := c.EncryptBytesAppendScratch(out, (*scratchPool)[:0], payloadBytes, opts)
+	putPooledBuffer(scratchPool)
+	if err != nil {
+		return "", err
+	}
+	return bytesToString(out), nil
+}
+
 func (c *LocalCodec) EncryptBytesAppendScratch(dst, scratch, payload []byte, opts TokenOptions) ([]byte, error) {
 	if c == nil || c.aead == nil {
 		return dst, ErrInvalidKey
@@ -64,22 +96,7 @@ func (c *LocalCodec) EncryptBytesAppend(dst []byte, payload []byte, opts TokenOp
 }
 
 func (c *LocalCodec) EncryptClaims(claims *Claims, opts TokenOptions) (string, error) {
-	payloadPool := getPooledBuffer()
-	payloadBytes := AppendClaimsJSON((*payloadPool)[:0], claims)
-	bodyLen := c.aead.NonceSize() + len(payloadBytes) + c.aead.Overhead()
-	tokenLen := len(LocalHeader) + rawURLEncoding.EncodedLen(bodyLen)
-	if len(opts.Footer) > 0 {
-		tokenLen += 1 + rawURLEncoding.EncodedLen(len(opts.Footer))
-	}
-	out := make([]byte, 0, tokenLen)
-	scratchPool := getPooledBuffer()
-	out, err := c.EncryptBytesAppendScratch(out, (*scratchPool)[:0], payloadBytes, opts)
-	putPooledBuffer(scratchPool)
-	putPooledBuffer(payloadPool)
-	if err != nil {
-		return "", err
-	}
-	return bytesToString(out), nil
+	return c.encryptClaimsValue(claims, opts)
 }
 
 func (c *LocalCodec) DecryptBytesScratch(token []byte, scratch []byte, policy ValidationPolicy) ([]byte, []byte, error) {
@@ -118,10 +135,14 @@ func encryptAEADAppendScratch(aead cipher.AEAD, header []byte, aadEmpty []byte, 
 	}
 	aad := aadEmpty
 	if len(opts.Footer) > 0 || len(opts.ImplicitAssertion) > 0 {
-		aadScratch := tailScratch(scratch, len(opts.Footer)+len(opts.ImplicitAssertion)+128)
-		aad = appendPAE(aadScratch, header, opts.Footer, opts.ImplicitAssertion)
+		off := len(dst)
+		dst = appendPAE(dst, header, opts.Footer, opts.ImplicitAssertion)
+		aad = dst[off:]
 	}
 	scratch = aead.Seal(scratch, nonce, payload, aad)
+	if len(opts.Footer) > 0 || len(opts.ImplicitAssertion) > 0 {
+		dst = dst[:len(dst)-len(aad)]
+	}
 	body := scratch[bodyStart:]
 	dst = append(dst, header...)
 	dst = b64Append(dst, body)
@@ -180,5 +201,41 @@ func decryptAEADBytesScratch(aead cipher.AEAD, header []byte, aadEmpty []byte, t
 func (c *LocalCodec) EncryptClaimsAppendScratch(dst, payloadScratch, cryptoScratch []byte, claims *Claims, opts TokenOptions) ([]byte, error) {
 	payloadScratch = payloadScratch[:0]
 	payloadScratch = AppendClaimsJSON(payloadScratch, claims)
+	return c.EncryptBytesAppendScratch(dst, cryptoScratch, payloadScratch, opts)
+}
+
+// EncryptJSONAppendScratch encodes any supported JSON payload and appends an
+// encrypted local token with precomputed AEAD state. This is the zero-allocation
+// local JSON path when dst/payloadScratch/cryptoScratch are sized sufficiently.
+func (c *LocalCodec) EncryptJSONAppendScratch(dst, payloadScratch, cryptoScratch []byte, payload any, opts TokenOptions) ([]byte, error) {
+	payloadScratch = payloadScratch[:0]
+	switch v := payload.(type) {
+	case Claims:
+		payloadScratch = AppendClaimsJSON(payloadScratch, &v)
+	case *Claims:
+		if v == nil {
+			payloadScratch = append(payloadScratch, "null"...)
+		} else {
+			payloadScratch = AppendClaimsJSON(payloadScratch, v)
+		}
+	case CompactClaims:
+		payloadScratch = AppendCompactClaimsJSON(payloadScratch, &v)
+	case *CompactClaims:
+		if v == nil {
+			payloadScratch = append(payloadScratch, "null"...)
+		} else {
+			payloadScratch = AppendCompactClaimsJSON(payloadScratch, v)
+		}
+	case []byte:
+		payloadScratch = append(payloadScratch, v...)
+	case json.RawMessage:
+		payloadScratch = append(payloadScratch, v...)
+	default:
+		var err error
+		payloadScratch, err = appendReflectJSON(payloadScratch, reflect.ValueOf(payload))
+		if err != nil {
+			return dst, err
+		}
+	}
 	return c.EncryptBytesAppendScratch(dst, cryptoScratch, payloadScratch, opts)
 }

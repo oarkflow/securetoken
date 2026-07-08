@@ -295,3 +295,66 @@ func BenchmarkLocalCodecEncryptClaimsAppendScratch(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkAuthSignJSONAppendScratch(b *testing.B) {
+	key := make([]byte, 32)
+	rand.Read(key)
+	dst := make([]byte, 0, 512)
+	payloadScratch := make([]byte, 0, 512)
+	macScratch := make([]byte, 0, 512)
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		dst = dst[:0]
+		if _, err := AuthSignJSONAppendScratch(dst, payloadScratch, macScratch, key, coreBenchClaims, TokenOptions{}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkPublicSignJSONAppendScratch(b *testing.B) {
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	dst := make([]byte, 0, 768)
+	payloadScratch := make([]byte, 0, 512)
+	signScratch := make([]byte, 0, 1024)
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		dst = dst[:0]
+		if _, err := SignJSONAppendScratch(dst, payloadScratch, signScratch, priv, coreBenchClaims, TokenOptions{}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkLocalEncryptJSONAppendScratch(b *testing.B) {
+	key := make([]byte, 32)
+	rand.Read(key)
+	dst := make([]byte, 0, 768)
+	payloadScratch := make([]byte, 0, 512)
+	cryptoScratch := make([]byte, 0, 512)
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		dst = dst[:0]
+		if _, err := EncryptJSONAppendScratch(dst, payloadScratch, cryptoScratch, key, coreBenchClaims, TokenOptions{}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkLocalCodecEncryptJSONAppendScratch(b *testing.B) {
+	key := make([]byte, 32)
+	rand.Read(key)
+	codec, err := NewLocalCodec(key)
+	if err != nil {
+		b.Fatal(err)
+	}
+	dst := make([]byte, 0, 768)
+	payloadScratch := make([]byte, 0, 512)
+	cryptoScratch := make([]byte, 0, 512)
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		dst = dst[:0]
+		if _, err := codec.EncryptJSONAppendScratch(dst, payloadScratch, cryptoScratch, coreBenchClaims, TokenOptions{}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

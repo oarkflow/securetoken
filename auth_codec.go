@@ -24,21 +24,19 @@ func NewAuthCodec(key []byte) (*AuthCodec, error) {
 }
 
 func (c *AuthCodec) init(key []byte) error {
-	if len(key) < 32 {
-		return ErrInvalidKey
+	k0, err := normalizeHMACKey(key)
+	if err != nil {
+		return err
 	}
-	var k0 [64]byte
-	if len(key) > 64 {
-		s := sha256.Sum256(key)
-		copy(k0[:], s[:])
-	} else {
-		copy(k0[:], key)
-	}
+	c.initFromNormalized(k0)
+	return nil
+}
+
+func (c *AuthCodec) initFromNormalized(k0 [64]byte) {
 	for i := 0; i < 64; i++ {
 		c.ipad[i] = k0[i] ^ 0x36
 		c.opad[i] = k0[i] ^ 0x5c
 	}
-	return nil
 }
 
 func (c *AuthCodec) SignBytesAppendScratch(dst, scratch, payload []byte, opts TokenOptions) ([]byte, error) {
