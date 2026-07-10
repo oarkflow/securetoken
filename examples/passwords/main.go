@@ -2,9 +2,30 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
 
 	"github.com/oarkflow/securetoken/pkg/password"
 )
+
+func copyToClipboard(text string) error {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("pbcopy")
+	case "linux":
+		cmd = exec.Command("xclip", "-selection", "clipboard")
+	case "windows":
+		cmd = exec.Command("clip")
+	default:
+		return fmt.Errorf("unsupported platform: %s", runtime.GOOS)
+	}
+	cmd.Stdin = strings.NewReader(text)
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
+}
 
 func main() {
 	blocklist := password.NewMemoryBlocklist("password", "company2026", "admin123")
@@ -21,6 +42,9 @@ func main() {
 		panic(err)
 	}
 	fmt.Println("Generated password:", genPwd)
+	if err := copyToClipboard(genPwd); err != nil {
+		fmt.Println("Clipboard copy failed:", err)
+	}
 
 	// --- Generate a passphrase ---
 	passphrase, err := password.GeneratePassphrase(6, "-")
@@ -28,6 +52,9 @@ func main() {
 		panic(err)
 	}
 	fmt.Println("Generated passphrase:", passphrase)
+	if err := copyToClipboard(passphrase); err != nil {
+		fmt.Println("Clipboard copy failed:", err)
+	}
 
 	// --- Validate password strength ---
 	if err := password.ValidateNewPassword([]byte("short"), owaspPolicy); err != nil {
