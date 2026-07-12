@@ -3,6 +3,7 @@ package securetoken
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"reflect"
 )
@@ -118,7 +119,7 @@ func DecryptJSON(ctx context.Context, token string, key []byte, out any, policy 
 	if err != nil {
 		return err
 	}
-	if len(policy.ExpectedFooter) > 0 && !bytes.Equal(footer, policy.ExpectedFooter) {
+	if len(policy.ExpectedFooter) > 0 && subtle.ConstantTimeCompare(footer, policy.ExpectedFooter) != 1 {
 		return ErrFooterMismatch
 	}
 	if err := unmarshalPayloadPolicy(payload, out, policy); err != nil {

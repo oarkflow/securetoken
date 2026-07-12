@@ -1,9 +1,9 @@
 package securetoken
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/subtle"
 )
 
 func AuthSignClaims(key []byte, claims *Claims, opts TokenOptions) (string, error) {
@@ -44,7 +44,7 @@ func VerifyClaims(ctx context.Context, token string, publicKey ed25519.PublicKey
 	if err != nil {
 		return err
 	}
-	if len(policy.ExpectedFooter) > 0 && !bytes.Equal(footer, policy.ExpectedFooter) {
+	if len(policy.ExpectedFooter) > 0 && subtle.ConstantTimeCompare(footer, policy.ExpectedFooter) != 1 {
 		return ErrFooterMismatch
 	}
 	if err := unmarshalClaimsFastPolicy(payload, out, policy.RejectUnknownClaims); err != nil {

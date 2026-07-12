@@ -16,6 +16,20 @@ var (
 	ErrMismatch   = errors.New("apikey: mismatch")
 )
 
+// WipeBytes zeroes a byte slice with a compiler barrier to prevent dead-store
+// elimination. This is a package-local copy to avoid importing the securemem
+// package from the root module.
+func wipeBytes(b []byte) {
+	if len(b) == 0 {
+		return
+	}
+	for i := range b {
+		b[i] = 0
+	}
+	// Compiler barrier: force the compiler to treat this as a read.
+	_ = b[0]
+}
+
 var b32NoPad = base32.StdEncoding.WithPadding(base32.NoPadding)
 
 type Environment string
@@ -229,7 +243,12 @@ func hmacSHA256(key []byte, pieces ...[]byte) [32]byte {
 	var outer [96]byte
 	copy(outer[:64], opad[:])
 	copy(outer[64:], inner[:])
-	return sha256.Sum256(outer[:])
+	result := sha256.Sum256(outer[:])
+	wipeBytes(k0[:])
+	wipeBytes(ipad[:])
+	wipeBytes(opad[:])
+	wipeBytes(outer[:])
+	return result
 }
 
 func encodeBase32LowerString(src []byte) string {

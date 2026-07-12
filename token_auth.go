@@ -1,9 +1,9 @@
 package securetoken
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"reflect"
 )
@@ -127,7 +127,7 @@ func AuthVerifyJSON(ctx context.Context, token string, key []byte, out any, poli
 	if err != nil {
 		return err
 	}
-	if len(policy.ExpectedFooter) > 0 && !bytes.Equal(footer, policy.ExpectedFooter) {
+	if len(policy.ExpectedFooter) > 0 && subtle.ConstantTimeCompare(footer, policy.ExpectedFooter) != 1 {
 		return ErrFooterMismatch
 	}
 	if err := unmarshalPayloadPolicy(payload, out, policy); err != nil {

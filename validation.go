@@ -3,6 +3,7 @@ package securetoken
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"time"
 )
@@ -155,7 +156,7 @@ func ValidateClaims(ctx context.Context, claims Claims, policy ValidationPolicy)
 
 func audContains(aud []string, want string) bool {
 	for _, a := range aud {
-		if a == want {
+		if subtle.ConstantTimeCompare([]byte(a), []byte(want)) == 1 {
 			return true
 		}
 	}

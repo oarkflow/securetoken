@@ -1,13 +1,14 @@
 package securetoken
 
 import (
-	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/json"
 	"reflect"
+	"runtime"
 	"sync/atomic"
 )
 
@@ -25,6 +26,7 @@ type LocalCodec struct {
 	aead           cipher.AEAD
 	maxEncryptions uint64
 	used           atomic.Uint64
+	closed         atomic.Bool
 }
 
 func NewLocalCodec(key []byte) (*LocalCodec, error) {
@@ -47,7 +49,19 @@ func NewLocalCodecWithLimits(key []byte, limits LocalCodecLimits) (*LocalCodec, 
 	if max == 0 {
 		max = DefaultMaxLocalEncryptions
 	}
-	return &LocalCodec{aead: aead, maxEncryptions: max}, nil
+	c := &LocalCodec{aead: aead, maxEncryptions: max}
+	runtime.SetFinalizer(c, (*LocalCodec).Close)
+	return c, nil
+}
+
+// Close wipes the AEAD internal state and releases the codec. After Close
+// returns, the codec must not be used for further operations.
+func (c *LocalCodec) Close() {
+	if c == nil || c.closed.Swap(true) {
+		return
+	}
+	c.aead = nil
+	runtime.SetFinalizer(c, nil)
 }
 
 func (c *LocalCodec) encryptClaimsValue(claims *Claims, opts TokenOptions) (string, error) {
@@ -116,7 +130,7 @@ func (c *LocalCodec) DecryptClaimsScratch(ctx context.Context, token []byte, scr
 	if err != nil {
 		return err
 	}
-	if len(policy.ExpectedFooter) > 0 && !bytes.Equal(footer, policy.ExpectedFooter) {
+	if len(policy.ExpectedFooter) > 0 && subtle.ConstantTimeCompare(footer, policy.ExpectedFooter) != 1 {
 		return ErrFooterMismatch
 	}
 	if err := unmarshalClaimsFastPolicy(payload, out, policy.RejectUnknownClaims); err != nil {

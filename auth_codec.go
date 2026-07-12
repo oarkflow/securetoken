@@ -1,18 +1,22 @@
 package securetoken
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/subtle"
+	"runtime"
+
+	"github.com/oarkflow/securetoken/securemem"
 )
 
 // AuthCodec precomputes HMAC-SHA256 pad state for high-throughput s1.auth
 // tokens. Reuse one codec per active symmetric key instead of rebuilding HMAC
 // pads for every operation.
 type AuthCodec struct {
-	ipad [64]byte
-	opad [64]byte
+	ipad   [64]byte
+	opad   [64]byte
+	closed bool
 }
 
 func NewAuthCodec(key []byte) (*AuthCodec, error) {
@@ -20,7 +24,19 @@ func NewAuthCodec(key []byte) (*AuthCodec, error) {
 	if err := c.init(key); err != nil {
 		return nil, err
 	}
+	runtime.SetFinalizer(&c, (*AuthCodec).Close)
 	return &c, nil
+}
+
+// Close wipes the HMAC ipad/opad state and releases the codec. After Close
+// returns, the codec must not be used for further operations.
+func (c *AuthCodec) Close() {
+	if c == nil || c.closed {
+		return
+	}
+	c.closed = true
+	securemem.Wipe(c)
+	runtime.SetFinalizer(c, nil)
 }
 
 func (c *AuthCodec) init(key []byte) error {
@@ -124,7 +140,7 @@ func (c *AuthCodec) VerifyClaims(ctx context.Context, token string, out *Claims,
 	if err != nil {
 		return err
 	}
-	if len(policy.ExpectedFooter) > 0 && !bytes.Equal(footer, policy.ExpectedFooter) {
+	if len(policy.ExpectedFooter) > 0 && subtle.ConstantTimeCompare(footer, policy.ExpectedFooter) != 1 {
 		return ErrFooterMismatch
 	}
 	if err := unmarshalClaimsFastPolicy(payload, out, policy.RejectUnknownClaims); err != nil {
@@ -141,7 +157,9 @@ func (c *AuthCodec) sumPAE4(scratch []byte, a, b, c1, d []byte) [32]byte {
 	var outer [96]byte
 	copy(outer[:64], c.opad[:])
 	copy(outer[64:], inner[:])
-	return sha256.Sum256(outer[:])
+	result := sha256.Sum256(outer[:])
+	securemem.Wipe(&outer)
+	return result
 }
 
 // SignClaimsAppendScratch encodes claims and signs them without heap allocation
@@ -161,7 +179,7 @@ func (c *AuthCodec) VerifyClaimsScratch(ctx context.Context, token, scratch []by
 	if err != nil {
 		return err
 	}
-	if len(policy.ExpectedFooter) > 0 && !bytes.Equal(footer, policy.ExpectedFooter) {
+	if len(policy.ExpectedFooter) > 0 && subtle.ConstantTimeCompare(footer, policy.ExpectedFooter) != 1 {
 		return ErrFooterMismatch
 	}
 	if err := unmarshalClaimsFastPolicy(payload, out, policy.RejectUnknownClaims); err != nil {

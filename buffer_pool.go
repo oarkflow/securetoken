@@ -1,6 +1,10 @@
 package securetoken
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/oarkflow/securetoken/securemem"
+)
 
 const pooledBufferCap = 4096
 
@@ -23,6 +27,12 @@ func putPooledBuffer(p *[]byte) {
 	b := *p
 	if cap(b) > pooledBufferCap*4 {
 		return
+	}
+	// Wipe buffer contents before returning to pool to prevent data leakage
+	// between consumers. This uses the compiler-barrier-safe wipe to ensure
+	// the zeroing is not optimised away.
+	if len(b) > 0 {
+		securemem.WipeBytes(b)
 	}
 	b = b[:0]
 	*p = b

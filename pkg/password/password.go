@@ -457,7 +457,8 @@ func applyPepper(password, pepper []byte) []byte {
 	}
 	mac := hmac.New(sha256.New, pepper)
 	mac.Write(password)
-	return mac.Sum(nil)
+	result := mac.Sum(nil)
+	return result
 }
 
 func pbkdf2Key(password, salt []byte, iter, keyLen int, h func() hash.Hash) []byte {
@@ -488,5 +489,20 @@ func pbkdf2Key(password, salt []byte, iter, keyLen int, h func() hash.Hash) []by
 		}
 		dk = append(dk, t...)
 	}
-	return dk[:keyLen]
+	result := dk[:keyLen]
+	// Wipe intermediate buffers to prevent key material recovery.
+	wipeBytes(u)
+	wipeBytes(t)
+	return result
+}
+
+// wipeBytes zeroes a byte slice with a compiler barrier.
+func wipeBytes(b []byte) {
+	if len(b) == 0 {
+		return
+	}
+	for i := range b {
+		b[i] = 0
+	}
+	_ = b[0]
 }

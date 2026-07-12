@@ -5,8 +5,11 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"runtime"
 	"sync"
 	"time"
+
+	"github.com/oarkflow/securetoken/securemem"
 )
 
 type KeyState uint8
@@ -34,7 +37,11 @@ func GenerateEd25519Key(id string) (Key, error) {
 	if err != nil {
 		return Key{}, err
 	}
-	return Key{ID: id, Purpose: PurposePublic, State: KeyActive, Public: pub, Private: priv, CreatedAt: time.Now()}, nil
+	k := Key{ID: id, Purpose: PurposePublic, State: KeyActive, Public: pub, Private: priv, CreatedAt: time.Now()}
+	runtime.SetFinalizer(&k, func(key *Key) {
+		key.Zero()
+	})
+	return k, nil
 }
 
 func GenerateSymmetricKey(id string, purpose Purpose, size int) (Key, error) {
@@ -45,7 +52,11 @@ func GenerateSymmetricKey(id string, purpose Purpose, size int) (Key, error) {
 	if _, err := rand.Read(b); err != nil {
 		return Key{}, err
 	}
-	return Key{ID: id, Purpose: purpose, State: KeyActive, Symmetric: b, CreatedAt: time.Now()}, nil
+	k := Key{ID: id, Purpose: purpose, State: KeyActive, Symmetric: b, CreatedAt: time.Now()}
+	runtime.SetFinalizer(&k, func(key *Key) {
+		key.Zero()
+	})
+	return k, nil
 }
 
 func (k Key) PublicBase64() string    { return base64.RawStdEncoding.EncodeToString(k.Public) }
@@ -157,11 +168,11 @@ func (k Key) require(purpose Purpose, private bool) error {
 }
 
 func (k *Key) Zero() {
-	for i := range k.Private {
-		k.Private[i] = 0
+	if len(k.Private) > 0 {
+		securemem.WipeBytes(k.Private)
 	}
-	for i := range k.Symmetric {
-		k.Symmetric[i] = 0
+	if len(k.Symmetric) > 0 {
+		securemem.WipeBytes(k.Symmetric)
 	}
 	k.Private = nil
 	k.Symmetric = nil
@@ -178,6 +189,7 @@ func (r *KeyRing) Compromise(id string, at time.Time) error {
 	if !ok {
 		return ErrKeyNotFound
 	}
+	k.Zero()
 	k.State = KeyCompromised
 	k.RetiredAt = at
 	r.keys[id] = k

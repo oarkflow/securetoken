@@ -4,6 +4,8 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
+
+	"github.com/oarkflow/securetoken/securemem"
 )
 
 // AuthSignBytesAppendScratch is the allocation-conscious expert API. Provide dst
@@ -95,7 +97,13 @@ func hmacSHA256PAE4(scratch []byte, key []byte, a, b, c, d []byte) [32]byte {
 	var outer [96]byte
 	copy(outer[:64], opad[:])
 	copy(outer[64:], inner[:])
-	return sha256.Sum256(outer[:])
+	result := sha256.Sum256(outer[:])
+	// Wipe all intermediate key material with compiler barrier.
+	securemem.Wipe(&k0)
+	securemem.Wipe(&ipad)
+	securemem.Wipe(&opad)
+	securemem.Wipe(&outer)
+	return result
 }
 
 func appendPAE(dst []byte, pieces ...[]byte) []byte {

@@ -56,7 +56,6 @@
 
 ## 2026-07-08 convenience API performance hardening
 
-
 Done:
 
 - Added bounded auth/local codec cache for raw-key convenience APIs.
@@ -66,8 +65,27 @@ Done:
 - Reworked local string-returning encryption paths to use pooled scratch buffers instead of escaping stack buffers.
 - Preserved zero-allocation `AppendScratch` APIs.
 
+## 2026-07-12 secure memory hardening
+
+Done:
+
+- Created `securemem` package with compiler-barrier-safe memory wiping.
+- `Key.Zero()` now uses `securemem.WipeBytes` with compiler barrier.
+- `GenerateEd25519Key`/`GenerateSymmetricKey` set `runtime.SetFinalizer` for key zeroing on GC.
+- `KeyRing.Compromise` calls `Key.Zero()` before marking key compromised.
+- `AuthCodec.Close()` wipes ipad/opad; `NewAuthCodec` sets finalizer for GC cleanup.
+- `LocalCodec.Close()` nils AEAD and marks closed; `NewLocalCodec` sets finalizer.
+- HMAC intermediate state wiped in `hmacSHA256PAE4`, `AuthCodec.sumPAE4`, cache lookup paths.
+- `ClearCryptoCaches` uses `securemem.Wipe` on slot keys and `Close()` on codecs.
+- `putPooledBuffer` wipes buffer contents before returning to pool.
+- PBKDF2 intermediate buffers wiped in `pbkdf2Key`.
+- API key HMAC intermediates wiped in `hmacSHA256`.
+- All footer comparisons changed to `subtle.ConstantTimeCompare` (8 locations).
+- `audContains` changed to `subtle.ConstantTimeCompare`.
+
 Remaining optional optimization areas:
 
 - platform-specific assembly/base64 optimizations if required;
 - optional XChaCha20-Poly1305 backend benchmarking on ARM64;
-- optional no-output validation APIs that avoid retaining parsed claim strings.
+- optional no-output validation APIs that avoid retaining parsed claim strings;
+- optional `mlock`/`mprotect` integration for key pages (requires syscall, platform-specific).

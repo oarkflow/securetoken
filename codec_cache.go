@@ -7,6 +7,8 @@ import (
 	"encoding/binary"
 	"sync"
 	"sync/atomic"
+
+	"github.com/oarkflow/securetoken/securemem"
 )
 
 const codecCacheSize = 64
@@ -76,6 +78,7 @@ func cachedAuthCodec(key []byte) (AuthCodec, error) {
 	if !convenienceCodecCacheEnabled.Load() {
 		var codec AuthCodec
 		codec.initFromNormalized(k0)
+		securemem.Wipe(&k0)
 		return codec, nil
 	}
 	slot := &authCodecCache[authCacheIndex(k0)]
@@ -83,6 +86,7 @@ func cachedAuthCodec(key []byte) (AuthCodec, error) {
 	if slot.ready && slot.key == k0 {
 		codec := slot.codec
 		slot.mu.RUnlock()
+		securemem.Wipe(&k0)
 		return codec, nil
 	}
 	slot.mu.RUnlock()
@@ -95,6 +99,7 @@ func cachedAuthCodec(key []byte) (AuthCodec, error) {
 	slot.codec = codec
 	slot.ready = true
 	slot.mu.Unlock()
+	securemem.Wipe(&k0)
 	return codec, nil
 }
 
@@ -116,16 +121,19 @@ func cachedLocalCodec(key []byte) (*LocalCodec, error) {
 	if slot.ready && slot.key == k && slot.codec != nil {
 		codec := slot.codec
 		slot.mu.RUnlock()
+		securemem.Wipe(&k)
 		return codec, nil
 	}
 	slot.mu.RUnlock()
 
 	block, err := aes.NewCipher(key)
 	if err != nil {
+		securemem.Wipe(&k)
 		return nil, err
 	}
 	aead, err := cipher.NewGCM(block)
 	if err != nil {
+		securemem.Wipe(&k)
 		return nil, err
 	}
 	codec := &LocalCodec{aead: aead, maxEncryptions: DefaultMaxLocalEncryptions}
@@ -135,6 +143,7 @@ func cachedLocalCodec(key []byte) (*LocalCodec, error) {
 	slot.codec = codec
 	slot.ready = true
 	slot.mu.Unlock()
+	securemem.Wipe(&k)
 	return codec, nil
 }
 
@@ -146,7 +155,7 @@ func ClearCryptoCaches() {
 		slot := &authCodecCache[i]
 		slot.mu.Lock()
 		slot.ready = false
-		slot.key = [64]byte{}
+		securemem.Wipe(&slot.key)
 		slot.codec = AuthCodec{}
 		slot.mu.Unlock()
 	}
@@ -154,9 +163,9 @@ func ClearCryptoCaches() {
 		slot := &localCodecCache[i]
 		slot.mu.Lock()
 		slot.ready = false
-		slot.key = [32]byte{}
+		securemem.Wipe(&slot.key)
 		if slot.codec != nil {
-			slot.codec.used = atomic.Uint64{}
+			slot.codec.Close()
 		}
 		slot.codec = nil
 		slot.mu.Unlock()
