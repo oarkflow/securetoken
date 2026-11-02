@@ -1,0 +1,15 @@
+{
+  "name": "@securetoken/opaque-client",
+  "version": "1.0.0",
+  "description": "Zero-Knowledge OPAQUE (RFC 9870) client SDK for TypeScript and JavaScript",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test dist/test/client.test.js"
+  },
+  "keywords": ["opaque", "pake", "rfc9870", "zero-knowledge", "authentication", "argon2id"],
+  "author": "SecureToken",
+  "license": "Apache-2.0"
+}
+

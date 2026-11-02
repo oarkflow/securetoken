@@ -1,0 +1,23 @@
+{
+    "name": "securetoken/opaque-client",
+    "description": "Zero-Knowledge OPAQUE (RFC 9870) client SDK for PHP",
+    "type": "library",
+    "license": "Apache-2.0",
+    "authors": [
+        {
+            "name": "SecureToken"
+        }
+    ],
+    "require": {
+        "php": ">=8.2",
+        "ext-openssl": "*",
+        "ext-gmp": "*",
+        "ext-sodium": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "SecureToken\\Opaque\\": "src/"
+        }
+    }
+}
+

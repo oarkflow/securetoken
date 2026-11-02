@@ -1,0 +1,12 @@
+export declare const P: bigint;
+export declare const B: bigint;
+export declare const N: bigint;
+export declare const Gx: bigint;
+export declare const Gy: bigint;
+export declare function modPow(base: bigint, exp: bigint, mod: bigint): bigint;
+export declare function modInverse(val: bigint, mod: bigint): bigint;
+export declare function scalarMult(x: bigint, y: bigint, k: bigint): [bigint, bigint];
+export declare function hashToGroup(data: Uint8Array): [bigint, bigint];
+export declare function marshalPoint(x: bigint, y: bigint): Uint8Array;
+export declare function unmarshalPoint(bytes: Uint8Array): [bigint, bigint];
+export declare function randomScalar(): bigint;
